@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Stress-test a logo: tiny sizes, black, reversed, grayscale, blur (squint), app tile, circle crop.
+
+Usage: python stress_test.py logo.svg -o stress.png [--brand-bg "#ffffff"]
+View the output image and judge honestly. Failures are almost always 'too much detail'.
+"""
+import argparse, io
+import cairosvg
+from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageFont
+
+LIGHT, DARK, PAD = (250, 249, 246), (18, 18, 20), 24
+
+
+def rend(svg, px):
+    png = cairosvg.svg2png(url=svg, output_width=px)
+    return Image.open(io.BytesIO(png)).convert("RGBA")
+
+
+def on(bg, im):
+    base = Image.new("RGBA", im.size, bg + (255,))
+    base.alpha_composite(im)
+    return base
+
+
+def mono(im, colour):
+    a = im.split()[3]
+    solid = Image.new("RGBA", im.size, colour + (255,))
+    solid.putalpha(a)
+    return solid
+
+
+def label(d, xy, text):
+    try:
+        f = ImageFont.truetype("/usr/share/fonts/opentype/inter/InterDisplay-Medium.otf", 13)
+    except Exception:
+        f = ImageFont.load_default()
+    d.text(xy, text, fill=(120, 120, 125), font=f)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("svg")
+    ap.add_argument("-o", "--out", default="stress.png")
+    a = ap.parse_args()
+
+    big = rend(a.svg, 320)
+    W = 1100
+    sheet = Image.new("RGB", (W, 800), LIGHT)
+    d = ImageDraw.Draw(sheet)
+
+    # Row 1: scale ladder
+    label(d, (PAD, 12), "SCALE LADDER  (16 / 24 / 32 / 64 / 128 px wide)")
+    x = PAD
+    for px in (16, 24, 32, 64, 128):
+        im = on(LIGHT, rend(a.svg, px))
+        sheet.paste(im.convert("RGB"), (x, 40))
+        x += im.width + 40
+    # same sizes upscaled 4x nearest, to see pixel-level legibility of the 16/32 cases
+    label(d, (520, 12), "16 & 32 px magnified 4x (nearest)")
+    x = 520
+    for px in (16, 32):
+        im = on(LIGHT, rend(a.svg, px))
+        im = im.resize((im.width * 4, im.height * 4), Image.NEAREST)
+        sheet.paste(im.convert("RGB"), (x, 40))
+        x += im.width + 30
+
+    # Row 2: black / white-on-dark / grayscale / blur
+    y = 240
+    cell = 250
+    tiles = []
+    full = rend(a.svg, 220)
+    tiles.append(("ONE COLOUR (black)", on(LIGHT, mono(full, (0, 0, 0)))))
+    tiles.append(("REVERSED (white on dark)", on(DARK, mono(full, (255, 255, 255)))))
+    gray = ImageOps.grayscale(on(LIGHT, full).convert("RGB")).convert("RGB").convert("RGBA")
+    tiles.append(("GRAYSCALE", gray))
+    blur = on(LIGHT, full).filter(ImageFilter.GaussianBlur(7))
+    tiles.append(("SQUINT (blur)", blur))
+    label(d, (PAD, y - 24), "TREATMENTS")
+    x = PAD
+    for name, im in tiles:
+        sheet.paste(im.convert("RGB"), (x, y))
+        label(d, (x, y + im.height + 6), name)
+        x += im.width + 28
+
+    # Row 3: app tile, circle crop, full colour on dark, on mid-tone
+    y2 = 560
+    label(d, (PAD, y2 - 24), "CONTAINERS & BACKGROUNDS")
+    x = PAD
+    mark = rend(a.svg, 150)
+    # rounded-square tile (light)
+    tile = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tile)
+    td.rounded_rectangle([0, 0, 199, 199], radius=44, fill=(30, 30, 34, 255))
+    m = mono(rend(a.svg, 130), (255, 255, 255))
+    tile.alpha_composite(m, ((200 - m.width) // 2, (200 - m.height) // 2 - 6))
+    sheet.paste(tile.convert("RGB"), (x, y2), tile.split()[3])
+    label(d, (x, y2 + 206), "APP TILE (reversed, optical-centred)")
+    x += 240
+    # circle avatar
+    circ = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(circ)
+    cd.ellipse([0, 0, 199, 199], fill=(235, 232, 225, 255))
+    m2 = rend(a.svg, 120)
+    circ.alpha_composite(m2, ((200 - m2.width) // 2, (200 - m2.height) // 2))
+    sheet.paste(circ.convert("RGB"), (x, y2), circ.split()[3])
+    label(d, (x, y2 + 206), "CIRCLE AVATAR CROP")
+    x += 240
+    # on dark, full colour
+    dk = on(DARK, rend(a.svg, 200))
+    sheet.paste(dk.convert("RGB"), (x, y2))
+    label(d, (x, y2 + dk.height + 6), "FULL COLOUR ON DARK")
+    x += dk.width + 40
+    # mid-tone background
+    mid = on((120, 130, 125), rend(a.svg, 200))
+    sheet.paste(mid.convert("RGB"), (x, y2))
+    label(d, (x, y2 + mid.height + 6), "ON MID-TONE")
+
+    sheet.save(a.out)
+    print(f"saved {a.out}")
+
+
+if __name__ == "__main__":
+    main()
